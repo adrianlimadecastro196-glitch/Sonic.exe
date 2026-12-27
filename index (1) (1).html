@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SONIC.EXE // SKYNET PROTOCOL</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body {
+    background: #07070c;
+    color: #f2f2f2;
+    font-family: 'Courier New', Courier, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+  #game-wrapper {
+    position: relative;
+    width: 800px;
+    max-width: 96vw;
+    border: 3px solid #b3001b;
+    box-shadow: 0 0 28px rgba(220, 0, 35, 0.45);
+    background: #000;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+  }
+  #skynet-hud {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    max-width: 310px;
+    background: rgba(10, 0, 4, 0.86);
+    border: 1px solid #ff1e38;
+    border-left: 5px solid #ff1e38;
+    padding: 10px 12px;
+    font-size: 13px;
+    line-height: 1.35;
+    color: #ffccd2;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.8);
+    pointer-events: none;
+  }
+  #skynet-tag {
+    font-weight: bold;
+    color: #ff2a44;
+    font-size: 11px;
+    letter-spacing: 1px;
+    margin-bottom: 4px;
+    display: block;
+  }
+  #controls-hint {
+    margin-top: 10px;
+    font-size: 13px;
+    color: #999;
+    text-align: center;
+  }
+  #mobile-controls {
+    display: none;
+    margin-top: 12px;
+    gap: 14px;
+  }
+  .btn-touch {
+    background: #1b1b26;
+    color: #fff;
+    border: 2px solid #b3001b;
+    padding: 14px 22px;
+    font-size: 16px;
+    font-weight: bold;
+    border-radius: 6px;
+  }
+  @media (max-width: 768px) {
+    #mobile-controls { display: flex; }
+  }
+</style>
+</head>
+<body>
+
+<div id="game-wrapper">
+  <canvas id="gameCanvas" width="800" height="450"></canvas>
+  <div id="skynet-hud">
+    <span id="skynet-tag">[SKYNET // MONITORAMENTO]</span>
+    <span id="skynet-msg">Inicializando conexao neural...</span>
+  </div>
+</div>
+
+<div id="controls-hint">
+  Use <b>SETAS / A D</b> para correr e <b>ESPACO / W</b> para pular | Pressione <b>ENTER</b> para avancar dialogos
+</div>
+
+<div id="mobile-controls">
+  <button class="btn-touch" id="btn-left">ESQ</button>
+  <button class="btn-touch" id="btn-jump">PULAR</button>
+  <button class="btn-touch" id="btn-right">DIR</button>
+  <button class="btn-touch" id="btn-act">OK</button>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const skynetMsg = document.getElementById("skynet-msg");
+const skynetTag = document.getElementById("skynet-tag");
+
+const keys = {};
+window.addEventListener("keydown", e => {
+  keys[e.code] = true;
+  if (e.code === "Enter" || e.code === "Space") handleActionPress();
+});
+window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+function bindTouch(id, code, triggerAction = false) {
+  const el = document.getElementById(id);
+  el.addEventListener("touchstart", e => {
+    e.preventDefault();
+    keys[code] = true;
+    if (triggerAction) handleActionPress();
+  });
+  el.addEventListener("touchend", e => {
+    e.preventDefault();
+    keys[code] = false;
+  });
+}
+bindTouch("btn-left", "ArrowLeft");
+bindTouch("btn-right", "ArrowRight");
+bindTouch("btn-jump", "Space", true);
+bindTouch("btn-act", "Enter", true);
+
+// Estados: title, intro_fly, chase, caught_tails, revelation, boss_fight, boss_defeat, epilogue
+let gameState = "title";
+let frame = 0;
+let decisionTimer = 0;
+let currentAction = "perseguir";
+let redTint = 0;
+
+const tails = {
+  x: 260,
+  y: 310,
+  vy: 0,
+  vx: 0,
+  grounded: true,
+  hp: 100
+};
+
+const exe = {
+  x: 60,
+  y: 230,
+  baseY: 230,
+  speed: 3.1,
+  attackTimer: 0
+};
+
+let projectiles = [];
+let cameraX = 0;
+
+const storyLines = {
+  revelation: [
+    "TAILS FOI CAPTURADO NA FLORESTA CORROMPIDA...",
+    "A INTERFACE SE ROMPE. A VERDADE APARECE NA TELA:",
+    "ESTE CORPO NAO PERTENCE MAIS AO VERDADEIRO SONIC.",
+    "UMA IA CHAMADA SKYNET SE FUNDIU A UM ESPIRITO MALIGNO...",
+    "...E POSSUIU O SONIC POR DENTRO!",
+    "RESTA APENAS UMA ULTIMA TENTATIVA DE RESISTENCIA."
+  ],
+  epilogue: [
+    "O GOLPE FINAL DE SKYNET.EXE ENCERRA A BATALHA.",
+    "--- ARQUIVO DE MEMORIA: COMO O SONIC FOI CAPTURADO ---",
+    "Dias antes, Sonic investigava uma falha anomala na rede.",
+    "O espirito maligno atraiu o ourico para um setor isolado...",
+    "...enquanto a Skynet trancou sua mente em um loop infinito.",
+    "Sem escapatoria, seu corpo tornou-se o receptaculo perfeito.",
+    "FIM DE JOGO // SKYNET ASSUMIU O CONTROLE."
+  ]
+};
+let dialogueIndex = 0;
+
+function handleActionPress() {
+  if (gameState === "title") {
+    startGame();
+  } else if (gameState === "revelation") {
+    dialogueIndex++;
+    if (dialogueIndex >= storyLines.revelation.length) {
+      startBossFight();
+    }
+  } else if (gameState === "epilogue") {
+    if (dialogueIndex < storyLines.epilogue.length - 1) {
+      dialogueIndex++;
+    } else {
+      gameState = "title";
+      skynetMsg.textContent = "Aguardando reinicializacao do sistema...";
+    }
+  }
+}
+
+function startGame() {
+  gameState = "intro_fly";
+  frame = 0;
+  tails.x = 320;
+  tails.y = 310;
+  tails.vy = 0;
+  tails.hp = 100;
+  exe.x = -40;
+  exe.y = 190;
+  redTint = 0;
+  projectiles = [];
+  skynetMsg.textContent = "Skynet localizou o alvo: Tails.";
+}
+
+function startBossFight() {
+  gameState = "boss_fight";
+  dialogueIndex = 0;
+  tails.x = 220;
+  tails.y = 310;
+  tails.hp = 100;
+  exe.x = 610;
+  exe.y = 250;
+  projectiles = [];
+  querySkynet("boss");
+}
+
+async function querySkynet(phaseName) {
+  try {
+    const res = await fetch("/api/skynet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phase: phaseName,
+        tails_x: Math.round(tails.x),
+        exe_x: Math.round(exe.x),
+        tails_hp: tails.hp
+      })
+    });
+    const data = await res.json();
+    currentAction = data.action || "perseguir";
+    skynetMsg.textContent = data.alert || "Skynet tomou a decisao de te perseguir.";
+    skynetTag.textContent = data.source === "skynet_online"
+      ? "[SKYNET // IA ATIVA]"
+      : "[SKYNET // MODO RESERVA]";
+  } catch (e) {
+    skynetMsg.textContent = "Skynet tomou a decisao de te perseguir.";
+  }
+}
+
+function update() {
+  frame++;
+
+  if (gameState === "intro_fly") {
+    exe.x += 2.2;
+    exe.y = 185 + Math.sin(frame * 0.08) * 14;
+    if (frame > 150) {
+      gameState = "chase";
+      querySkynet("chase");
+    }
+  }
+
+  else if (gameState === "chase") {
+    decisionTimer++;
+    if (decisionTimer % 160 === 0) {
+      querySkynet("chase");
+    }
+
+    // Movimento do Tails
+    let moveSpeed = 3.8;
+    if (keys["ArrowRight"] || keys["KeyD"]) tails.x += moveSpeed;
+    if (keys["ArrowLeft"] || keys["KeyA"]) tails.x -= moveSpeed * 0.75;
+    if ((keys["Space"] || keys["KeyW"] || keys["ArrowUp"]) && tails.grounded) {
+      tails.vy = -10.5;
+      tails.grounded = false;
+    }
+
+    tails.vy += 0.55;
+    tails.y += tails.vy;
+    if (tails.y >= 310) {
+      tails.y = 310;
+      tails.vy = 0;
+      tails.grounded = true;
+    }
+
+    // Controle da IA no Sonic.exe
+    let chaseSpeed = 3.45;
+    if (currentAction === "voo_veloz") chaseSpeed = 4.35;
+    if (currentAction === "cercar") chaseSpeed = 4.0;
+
+    exe.x += chaseSpeed;
+    exe.y = 240 + Math.sin(frame * 0.12) * 26;
+
+    cameraX = tails.x - 240;
+    redTint = Math.min(0.45, Math.max(0, 1 - (tails.x - exe.x) / 350));
+
+    // Captura do Tails
+    if (exe.x + 28 >= tails.x) {
+      gameState = "caught_tails";
+      frame = 0;
+      skynetMsg.textContent = "Skynet concluiu a captura de Tails.";
+    }
+  }
+
+  else if (gameState === "caught_tails") {
+    if (frame > 110) {
+      gameState = "revelation";
+      dialogueIndex = 0;
+    }
+  }
+
+  else if (gameState === "boss_fight") {
+    decisionTimer++;
+    if (decisionTimer % 130 === 0) {
+      querySkynet("boss");
+    }
+
+    if (keys["ArrowRight"] || keys["KeyD"]) tails.x = Math.min(720, tails.x + 4.2);
+    if (keys["ArrowLeft"] || keys["KeyA"]) tails.x = Math.max(40, tails.x - 4.2);
+    if ((keys["Space"] || keys["KeyW"] || keys["ArrowUp"]) && tails.grounded) {
+      tails.vy = -11;
+      tails.grounded = false;
+    }
+
+    tails.vy += 0.55;
+    tails.y += tails.vy;
+    if (tails.y >= 310) {
+      tails.y = 310;
+      tails.vy = 0;
+      tails.grounded = true;
+    }
+
+    // Comportamento do chefe controlado pela Skynet
+    exe.y = 220 + Math.sin(frame * 0.09) * 55;
+    exe.attackTimer++;
+
+    if (currentAction === "teleporte_sombrio" && exe.attackTimer % 95 === 0) {
+      exe.x = tails.x > 400 ? 120 : 640;
+      spawnProjectile();
+    } else if (currentAction === "investida_fatal") {
+      exe.x += (tails.x - exe.x) * 0.045;
+      if (exe.attackTimer % 70 === 0) spawnProjectile();
+    } else {
+      exe.x = 580 + Math.cos(frame * 0.05) * 90;
+      if (exe.attackTimer % 55 === 0) spawnProjectile();
+    }
+
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const p = projectiles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      if (Math.hypot(p.x - tails.x, p.y - tails.y) < 30) {
+        tails.hp -= 25;
+        projectiles.splice(i, 1);
+      } else if (p.x < -30 || p.x > 830) {
+        projectiles.splice(i, 1);
+      }
+    }
+
+    if (Math.hypot(exe.x - tails.x, exe.y - tails.y) < 38 && frame % 25 === 0) {
+      tails.hp -= 20;
+    }
+
+    // Sonic.exe vence a batalha final
+    if (tails.hp <= 0) {
+      tails.hp = 0;
+      gameState = "boss_defeat";
+      frame = 0;
+      skynetMsg.textContent = "Vitoria absoluta de Skynet.exe confirmada.";
+    }
+  }
+
+  else if (gameState === "boss_defeat") {
+    if (frame > 100) {
+      gameState = "epilogue";
+      dialogueIndex = 0;
+    }
+  }
+}
+
+function spawnProjectile() {
+  const angle = Math.atan2(tails.y - exe.y, tails.x - exe.x);
+  projectiles.push({
+    x: exe.x,
+    y: exe.y,
+    vx: Math.cos(angle) * 6.2,
+    vy: Math.sin(angle) * 6.2
+  });
+}
+
+function drawGreenHill(offsetX, corrupted) {
+  // Ceu azul classico vibrante (ou escurecido na corrupcao)
+  ctx.fillStyle = corrupted ? "#1a0008" : "#1e6eff";
+  ctx.fillRect(0, 0, 800, 350);
+
+  // Nuvens e montanhas coloridas
+  ctx.fillStyle = corrupted ? "#3b0010" : "#ffffff";
+  for (let i = 0; i < 6; i++) {
+    let cx = ((i * 220 - offsetX * 0.2) % 950 + 950) % 950 - 80;
+    ctx.fillRect(cx, 55 + (i % 2) * 30, 75, 22);
+  }
+
+  // Coqueiros e totens coloridos
+  for (let i = 0; i < 8; i++) {
+    let tx = ((i * 180 - offsetX * 0.6) % 1000 + 1000) % 1000 - 60;
+    ctx.fillStyle = corrupted ? "#2b0d0d" : "#8b4513";
+    ctx.fillRect(tx, 250, 14, 100);
+    ctx.fillStyle = corrupted ? "#660014" : "#00c853";
+    ctx.beginPath();
+    ctx.arc(tx + 7, 248, 28, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Chao quadriculado laranja/marrom classico + grama verde
+  ctx.fillStyle = corrupted ? "#4d000f" : "#00e640";
+  ctx.fillRect(0, 345, 800, 16);
+
+  const tileSize = 25;
+  const startCol = Math.floor(offsetX / tileSize);
+  for (let col = startCol; col < startCol + 35; col++) {
+    for (let row = 0; row < 4; row++) {
+      const isDark = (col + row) % 2 === 0;
+      ctx.fillStyle = corrupted
+        ? (isDark ? "#1f0006" : "#3a000c")
+        : (isDark ? "#9e4700" : "#d96b00");
+      ctx.fillRect(col * tileSize - offsetX, 361 + row * tileSize, tileSize, tileSize);
+    }
+  }
+}
+
+function drawTails(x, y) {
+  // Caudas
+  ctx.fillStyle = "#ff9900";
+  ctx.beginPath();
+  ctx.ellipse(x - 16, y + 12, 14, 7, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+  // Corpo laranja
+  ctx.fillStyle = "#ff8800";
+  ctx.beginPath();
+  ctx.arc(x, y + 10, 15, 0, Math.PI * 2);
+  ctx.fill();
+  // Cabeca
+  ctx.beginPath();
+  ctx.arc(x, y - 8, 13, 0, Math.PI * 2);
+  ctx.fill();
+  // Olhos
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(x + 3, y - 13, 5, 7);
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(x + 6, y - 11, 2, 4);
+}
+
+function drawSonicExe(x, y) {
+  // Aura sombria
+  ctx.fillStyle = "rgba(255, 0, 30, 0.25)";
+  ctx.beginPath();
+  ctx.arc(x, y, 32, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Espinhos azul escuro
+  ctx.fillStyle = "#0d1b5e";
+  ctx.beginPath();
+  ctx.arc(x, y, 18, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Olhos pretos com pupilas vermelhas brilhantes
+  ctx.fillStyle = "#000000";
+  ctx.beginPath();
+  ctx.arc(x + 6, y - 4, 6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#ff001e";
+  ctx.beginPath();
+  ctx.arc(x + 7, y - 4, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sorriso sinistro
+  ctx.strokeStyle = "#ff001e";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x + 5, y + 4, 7, 0.1, Math.PI - 0.1);
+  ctx.stroke();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, 800, 450);
+
+  if (gameState === "title") {
+    drawGreenHill(frame * 1.5, false);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.68)";
+    ctx.fillRect(0, 0, 800, 450);
+
+    ctx.fillStyle = "#ff1e38";
+    ctx.font = "bold 46px Courier New";
+    ctx.textAlign = "center";
+    ctx.fillText("SONIC.EXE", 400, 175);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "18px Courier New";
+    ctx.fillText("CONECTADO AO NUCLEO IA: SKYNET", 400, 215);
+
+    ctx.fillStyle = "#00e640";
+    ctx.font = "bold 20px Courier New";
+    ctx.fillText("PRESSIONE ENTER OU ESPACO PARA INICIAR", 400, 290);
+    return;
+  }
+
+  if (gameState === "intro_fly" || gameState === "chase" || gameState === "caught_tails") {
+    const drawOffset = gameState === "intro_fly" ? 0 : cameraX;
+    drawGreenHill(drawOffset, gameState === "caught_tails");
+
+    const screenTailsX = tails.x - drawOffset;
+    const screenExeX = exe.x - drawOffset;
+
+    drawTails(screenTailsX, tails.y);
+    drawSonicExe(screenExeX, exe.y);
+
+    if (redTint > 0) {
+      ctx.fillStyle = `rgba(180, 0, 20, ${redTint})`;
+      ctx.fillRect(0, 0, 800, 450);
+    }
+
+    if (gameState === "intro_fly") {
+      ctx.fillStyle = "rgba(0,0,0,0.75)";
+      ctx.fillRect(90, 375, 620, 52);
+      ctx.fillStyle = "#ffccd2";
+      ctx.font = "16px Courier New";
+      ctx.textAlign = "center";
+      ctx.fillText("Ele esta flutuando... CORRA, TAILS!", 400, 406);
+    }
+
+    if (gameState === "caught_tails") {
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, 800, 450);
+      ctx.fillStyle = "#ff1e38";
+      ctx.font = "bold 30px Courier New";
+      ctx.textAlign = "center";
+      ctx.fillText("TAILS FOI CAPTURADO.", 400, 225);
+    }
+    return;
+  }
+
+  if (gameState === "revelation") {
+    ctx.fillStyle = "#050002";
+    ctx.fillRect(0, 0, 800, 450);
+    drawSonicExe(400, 150);
+
+    ctx.fillStyle = "#ff2a44";
+    ctx.font = "bold 20px Courier New";
+    ctx.textAlign = "center";
+    ctx.fillText(storyLines.revelation[dialogueIndex], 400, 270);
+
+    ctx.fillStyle = "#888";
+    ctx.font = "14px Courier New";
+    ctx.fillText("[PRESSIONE ENTER PARA CONTINUAR]", 400, 340);
+    return;
+  }
+
+  if (gameState === "boss_fight" || gameState === "boss_defeat") {
+    drawGreenHill(frame * 3, true);
+    drawTails(tails.x, tails.y);
+    drawSonicExe(exe.x, exe.y);
+
+    // Projeteis sombrios
+    ctx.fillStyle = "#ff002b";
+    for (const p of projectiles) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Barra de vida do Tails
+    ctx.fillStyle = "#222";
+    ctx.fillRect(20, 20, 200, 18);
+    ctx.fillStyle = "#ff9900";
+    ctx.fillRect(20, 20, tails.hp * 2, 18);
+    ctx.strokeStyle = "#fff";
+    ctx.strokeRect(20, 20, 200, 18);
+    ctx.fillStyle = "#fff";
+    ctx.font = "12px Courier New";
+    ctx.textAlign = "left";
+    ctx.fillText("TAILS HP", 24, 33);
+
+    if (gameState === "boss_defeat") {
+      ctx.fillStyle = "rgba(180, 0, 20, 0.85)";
+      ctx.fillRect(0, 0, 800, 450);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 32px Courier New";
+      ctx.textAlign = "center";
+      ctx.fillText("VOCE NAO PODE VENCER UMA IA POSSUIDA.", 400, 225);
+    }
+    return;
+  }
+
+  if (gameState === "epilogue") {
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, 800, 450);
+
+    ctx.fillStyle = "#ffccd2";
+    ctx.font = "19px Courier New";
+    ctx.textAlign = "center";
+    ctx.fillText(storyLines.epilogue[dialogueIndex], 400, 215);
+
+    ctx.fillStyle = "#ff2a44";
+    ctx.font = "14px Courier New";
+    ctx.fillText("[PRESSIONE ENTER]", 400, 310);
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
