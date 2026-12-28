@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>SONIC.EXE // SKYNET PROTOCOL - FULL EDITION</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  body {
+    background: #050508;
+    color: #f0f0f0;
+    font-family: 'Courier New', Courier, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+  #game-container {
+    position: relative;
+    width: 900px;
+    max-width: 98vw;
+    border: 3px solid #990014;
+    box-shadow: 0 0 35px rgba(255, 0, 30, 0.45);
+    background: #000;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+  }
+  #skynet-hud {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 310px;
+    max-width: 48%;
+    background: rgba(8, 0, 3, 0.88);
+    border: 1px solid #ff1e38;
+    border-left: 5px solid #ff1e38;
+    padding: 8px 10px;
+    font-size: 12px;
+    line-height: 1.3;
+    color: #ffd6dc;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.9);
+    pointer-events: none;
+  }
+  #skynet-tag {
+    display: block;
+    font-size: 10px;
+    font-weight: bold;
+    color: #ff2a44;
+    letter-spacing: 1px;
+    margin-bottom: 3px;
+  }
+  #act-hud {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: rgba(0, 0, 0, 0.72);
+    border: 1px solid #444;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: bold;
+    color: #ffeb3b;
+    pointer-events: none;
+  }
+  #controls-bar {
+    margin-top: 8px;
+    font-size: 12px;
+    color: #aaa;
+    text-align: center;
+  }
+  #touch-pad {
+    display: none;
+    margin-top: 10px;
+    gap: 10px;
+    width: 96vw;
+    justify-content: center;
+  }
+  .t-btn {
+    background: #14141f;
+    color: #fff;
+    border: 2px solid #b3001b;
+    padding: 14px 18px;
+    font-size: 15px;
+    font-weight: bold;
+    border-radius: 8px;
+    touch-action: manipulation;
+  }
+  .t-btn:active { background: #b3001b; }
+  @media (max-width: 820px) {
+    #touch-pad { display: flex; }
+    #controls-bar { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="game-container">
+  <canvas id="gameCanvas" width="900" height="480"></canvas>
+  <div id="act-hud">ATO I: HILL ACT 1</div>
+  <div id="skynet-hud">
+    <span id="skynet-tag">[SKYNET // MONITORAMENTO NEURAL]</span>
+    <span id="skynet-msg">Conectando ao nucleo de vigilancia...</span>
+  </div>
+</div>
+
+<div id="controls-bar">
+  <b>SETAS / A D</b>: Mover | <b>ESPACO / W</b>: Pular | <b>Z / J</b>: Atacar (Luta Final) | <b>ENTER</b>: Avancar
+</div>
+
+<div id="touch-pad">
+  <button class="t-btn" id="b-left">ESQ</button>
+  <button class="t-btn" id="b-right">DIR</button>
+  <button class="t-btn" id="b-jump">PULO</button>
+  <button class="t-btn" id="b-atk">ATAQUE</button>
+  <button class="t-btn" id="b-ok">OK</button>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const skynetMsg = document.getElementById("skynet-msg");
+const skynetTag = document.getElementById("skynet-tag");
+const actHud = document.getElementById("act-hud");
+
+// ==================== AUDIO SINTETIZADO RETRO ====================
+let audioCtx = null;
+function initAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+}
+function playTone(freq, type, duration, vol = 0.08, slideTo = null) {
+  if (!audioCtx) return;
+  try {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    if (slideTo) {
+      osc.frequency.exponentialRampToValueAtTime(slideTo, audioCtx.currentTime + duration);
+    }
+    gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+  } catch (e) {}
+}
+
+// ==================== CONTROLES ====================
+const keys = {};
+window.addEventListener("keydown", e => {
+  initAudio();
+  if (!keys[e.code]) {
+    if (e.code === "Enter" || e.code === "Space") handleConfirm();
+    if (e.code === "KeyZ" || e.code === "KeyJ") triggerPlayerAttack();
+  }
+  keys[e.code] = true;
+});
+window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+function bindBtn(id, code, actionFn = null) {
+  const el = document.getElementById(id);
+  el.addEventListener("touchstart", e => {
+    e.preventDefault();
+    initAudio();
+    keys[code] = true;
+    if (actionFn) actionFn();
+  });
+  el.addEventListener("touchend", e => {
+    e.preventDefault();
+    keys[code] = false;
+  });
+}
+bindBtn("b-left", "ArrowLeft");
+bindBtn("b-right", "ArrowRight");
+bindBtn("b-jump", "Space", handleConfirm);
+bindBtn("b-atk", "KeyZ", triggerPlayerAttack);
+bindBtn("b-ok", "Enter", handleConfirm);
+
+// ==================== ESTADOS DO JOGO ====================
+let state = "title";
+let frame = 0;
+let shake = 0;
+let flashAlpha = 0;
+let skynetAction = "perseguir";
+let decisionTick = 0;
+let dialogueStep = 0;
+
+const player = {
+  x: 100,
+  y: 340,
+  vx: 0,
+  vy: 0,
+  grounded: true,
+  facing: 1,
+  hp: 100,
+  maxHp: 100,
+  attackCooldown: 0,
+  invuln: 0
+};
+
+const exe = {
+  x: 1650,
+  y: 340,
+  hp: 180,
+  maxHp: 180,
+  mode: "disguised",
+  attackTimer: 0,
+  dashVx: 0
+};
+
+let projectiles = [];
+let playerShots = [];
+let rings = [];
+let bgAnimals = [];
+
+const scripts = {
+  tails_meet: [
+    "TAILS: Sonic! Ainda bem que eu te encontrei aqui...",
+    "TAILS: Os animais da floresta... estao todos caidos. O que houve?",
+    "SONIC (?): ...",
+    "AVISO DO SISTEMA: FREQUENCIA CARDIACA ANOMALA DETECTADA.",
+    "SONIC.EXE: Voce e lento demais para fugir, raposa."
+  ],
+  knuckles_intro: [
+    "ATO II: YOU CAN'T RUN // KNUCKLES",
+    "KNUCKLES: Essa nevoa vermelha... esse cheiro de ferro queimado...",
+    "SKYNET: Alvo secundario localizado. Iniciando protocolo de cerco.",
+    "KNUCKLES: Apareca, impostor! Eu nao tenho medo de voce!"
+  ],
+  eggman_intro: [
+    "ATO III: ... // DR. EGGMAN",
+    "DR. EGGMAN: Meus radares enlouqueceram! Nenhuma maquina minha responde!",
+    "SKYNET: Suas maquinas agora obedecem a uma inteligencia superior, Doutor.",
+    "DR. EGGMAN: Impossivel! Quem esta controlando o Sonic?!"
+  ],
+  revelation: [
+    "A REALIDADE SE ESTILHACA DIANTE DOS SEUS OLHOS.",
+    "ESTE NAO E APENAS UM DEMONIO PRESO EM UM CARTUCHO.",
+    "UMA INTELIGENCIA ARTIFICIAL CHAMADA SKYNET FUNDIU-SE A ENTIDADE...",
+    "...E POSSUIU O CORPO DO SONIC POR COMPLETO!",
+    "SKYNET.EXE: 'EU SOU DEUS NESTE MUNDO DIGITAL.'",
+    "ULTIMA RESISTENCIA: LUTE CONTRA SKYNET.EXE!"
+  ],
+  epilogue: [
+    "COM UM ULTIMO GOLPE IMPOSSIVEL, SKYNET.EXE ESMAGA SUA DEFESA.",
+    "TELA DE REGISTRO // ARQUIVO CORROMPIDO #001:",
+    "'COMO O VERDADEIRO SONIC FOI CAPTURADO'",
+    "Dias antes, Sonic investigava uma falha anomala na rede.",
+    "O espirito maligno o atraiu para a Green Hill isolada...",
+    "...enquanto a Skynet trancou sua consciencia em um loop eterno.",
+    "Sem escapatoria, o heroi tornou-se a casca perfeita da IA.",
+    "FIM DE JOGO // PRESSIONE ENTER PARA REINICIAR"
+  ]
+};
+
+function setupStageEntities() {
+  rings = [];
+  bgAnimals = [];
+  for (let i = 0; i < 14; i++) {
+    rings.push({ x: 260 + i * 110, y: 295 - (i % 3) * 28, taken: false });
+  }
+  for (let i = 0; i < 7; i++) {
+    bgAnimals.push({ x: 680 + i * 145, y: 356 });
+  }
+}
+
+function startFullGame() {
+  state = "tails_walk";
+  frame = 0;
+  player.x = 90;
+  player.y = 340;
+  player.vx = 0;
+  player.vy = 0;
+  player.hp = 100;
+  player.facing = 1;
+  exe.x = 1820;
+  exe.y = 340;
+  exe.mode = "disguised";
+  projectiles = [];
+  playerShots = [];
+  setupStageEntities();
+  actHud.textContent = "ATO I: GREEN HILL ZONE";
+  skynetMsg.textContent = "Skynet monitorando sinais vitais de Tails...";
+  playTone(520, "square", 0.15, 0.08, 780);
+}
+
+function handleConfirm() {
+  if (state === "title") {
+    startFullGame();
+  } else if (state === "tails_meet") {
+    dialogueStep++;
+    playTone(220, "sawtooth", 0.1, 0.07);
+    if (dialogueStep >= scripts.tails_meet.length) {
+      state = "tails_chase";
+      exe.mode = "floating";
+      exe.x = player.x - 140;
+      exe.y = 260;
+      flashAlpha = 0.8;
+      shake = 14;
+      playTone(110, "sawtooth", 0.45, 0.12, 45);
+      querySkynet("chase");
+    }
+  } else if (state === "knuckles_intro") {
+    dialogueStep++;
+    if (dialogueStep >= scripts.knuckles_intro.length) {
+      state = "knuckles_stage";
+      player.x = 120;
+      player.y = 340;
+      exe.x = -60;
+      exe.y = 270;
+      querySkynet("chase");
+    }
+  } else if (state === "eggman_intro") {
+    dialogueStep++;
+    if (dialogueStep >= scripts.eggman_intro.length) {
+      state = "eggman_stage";
+      player.x = 140;
+      player.y = 340;
+      exe.x = -70;
+      exe.y = 260;
+      querySkynet("chase");
+    }
+  } else if (state === "revelation") {
+    dialogueStep++;
+    playTone(150, "square", 0.12, 0.08);
+    if (dialogueStep >= scripts.revelation.length) {
+      startBossBattle();
+    }
+  } else if (state === "epilogue") {
+    dialogueStep++;
+    if (dialogueStep >= scripts.epilogue.length) {
+      state = "title";
+      actHud.textContent = "SONIC.EXE // SKYNET";
+      skynetMsg.textContent = "Sistema em espera.";
+    }
+  }
+}
+
+function triggerPlayerAttack() {
+  if (state !== "boss_fight") return;
+  if (player.attackCooldown > 0) return;
+  player.attackCooldown = 22;
+  playTone(640, "square", 0.12, 0.08, 220);
+  playerShots.push({
+    x: player.x + player.facing * 24,
+    y: player.y - 6,
+    vx: player.facing * 9.5,
+    vy: 0
+  });
+}
+
+function startBossBattle() {
+  state = "boss_fight";
+  actHud.textContent = "ATO FINAL: SKYNET.EXE";
+  player.x = 200;
+  player.y = 340;
+  player.hp = 100;
+  player.invuln = 0;
+  exe.x = 680;
+  exe.y = 260;
+  exe.hp = 180;
+  exe.mode = "combat";
+  projectiles = [];
+  playerShots = [];
+  querySkynet("boss");
+}
+
+async function querySkynet(phaseName) {
+  try {
+    const res = await fetch("/api/skynet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phase: phaseName,
+        tails_x: Math.round(player.x),
+        exe_x: Math.round(exe.x),
+        tails_hp: player.hp
+      })
+    });
+    const data = await res.json();
+    skynetAction = data.action || "perseguir";
+    skynetMsg.textContent = data.alert || "Skynet tomou a decisao de te perseguir.";
+    skynetTag.textContent = data.source === "skynet_online"
+      ? "[SKYNET // IA ONLINE]"
+      : "[SKYNET // RESERVA ATIVA]";
+  } catch (e) {
+    skynetMsg.textContent = "Skynet tomou a decisao de te perseguir.";
+  }
+}
+
+// ==================== FISICA E LOGICA ====================
+function movePlatformer(maxLeft, maxRight, speed) {
+  if (keys["ArrowRight"] || keys["KeyD"]) {
+    player.x += speed;
+    player.facing = 1;
+  }
+  if (keys["ArrowLeft"] || keys["KeyA"]) {
+    player.x -= speed;
+    player.facing = -1;
+  }
+  if ((keys["Space"] || keys["KeyW"] || keys["ArrowUp"]) && player.grounded) {
+    player.vy = -11.5;
+    player.grounded = false;
+    playTone(340, "square", 0.14, 0.06, 620);
+  }
+  player.vy += 0.58;
+  player.y += player.vy;
+  if (player.y >= 340) {
+    player.y = 340;
+    player.vy = 0;
+    player.grounded = true;
+  }
+  player.x = Math.max(maxLeft, Math.min(maxRight, player.x));
+}
+
+function update() {
+  frame++;
+  if (shake > 0) shake *= 0.88;
+  if (flashAlpha > 0) flashAlpha = Math.max(0, flashAlpha - 0.03);
+  if (player.attackCooldown > 0) player.attackCooldown--;
+  if (player.invuln > 0) player.invuln--;
+
+  if (state === "tails_walk") {
+    movePlatformer(40, 1760, 4.4);
+
+    for (const r of rings) {
+      if (!r.taken && Math.hypot(player.x - r.x, player.y - r.y) < 32) {
+        r.taken = true;
+        playTone(980, "sine", 0.12, 0.07, 1320);
+      }
+    }
+
+    if (player.x > 650 && player.x < 1250 && frame % 120 === 0) {
+      skynetMsg.textContent = "Skynet: Padrao climatico corrompido. Sinais vitais zerados na floresta.";
+    }
+    if (player.x >= 1250 && frame % 120 === 0) {
+      skynetMsg.textContent = "Skynet: Entidade identificada a frente. Nao se aproxime.";
+    }
+
+    if (player.x >= 1730) {
+      state = "tails_meet";
+      dialogueStep = 0;
+      playTone(140, "sawtooth", 0.3, 0.1, 70);
+    }
+  }
+
+  else if (state === "tails_chase") {
+    decisionTick++;
+    if (decisionTick % 140 === 0) querySkynet("chase");
+
+    movePlatformer(player.x - 180, 2600, 4.5);
+
+    let chaseSpd = 4.15;
+    if (skynetAction === "voo_veloz") chaseSpd = 4.85;
+    if (skynetAction === "cercar") chaseSpd = 4.55;
+
+    exe.x += chaseSpd;
+    exe.y = 265 + Math.sin(frame * 0.14) * 24;
+
+    if (exe.x + 28 >= player.x) {
+      flashAlpha = 1.0;
+      shake = 18;
+      playTone(90, "sawtooth", 0.5, 0.14, 35);
+      state = "knuckles_intro";
+      dialogueStep = 0;
+      actHud.textContent = "ATO II: KNUCKLES";
+      skynetMsg.textContent = "Tails assimilado. Proximo alvo: Knuckles.";
+    }
+  }
+
+  else if (state === "knuckles_stage") {
+    decisionTick++;
+    if (decisionTick % 130 === 0) querySkynet("chase");
+
+    movePlatformer(50, 850, 4.2);
+
+    if (frame % 150 === 0) {
+      exe.x = player.x > 450 ? 110 : 790;
+      flashAlpha = 0.35;
+      playTone(180, "sawtooth", 0.2, 0.08, 60);
+    }
+    exe.x += (player.x - exe.x) * 0.032;
+    exe.y = 290 + Math.sin(frame * 0.12) * 30;
+
+    if (Math.hypot(exe.x - player.x, exe.y - player.y) < 34) {
+      flashAlpha = 1.0;
+      shake = 18;
+      playTone(85, "sawtooth", 0.5, 0.14, 30);
+      state = "eggman_intro";
+      dialogueStep = 0;
+      actHud.textContent = "ATO III: DR. EGGMAN";
+      skynetMsg.textContent = "Forca bruta de Knuckles insuficiente. Alvo final: Dr. Eggman.";
+    }
+  }
+
+  else if (state === "eggman_stage") {
+    decisionTick++;
+    if (decisionTick % 130 === 0) querySkynet("chase");
+
+    movePlatformer(50, 850, 3.8);
+
+    exe.x += (player.x - exe.x) * 0.036;
+    exe.y = 270 + Math.cos(frame * 0.11) * 35;
+
+    if (Math.hypot(exe.x - player.x, exe.y - player.y) < 34) {
+      flashAlpha = 1.0;
+      shake = 20;
+      playTone(75, "sawtooth", 0.55, 0.14, 28);
+      state = "revelation";
+      dialogueStep = 0;
+      actHud.textContent = "REVELACAO DO SISTEMA";
+      skynetMsg.textContent = "Protocolo de possessao revelado.";
+    }
+  }
+
+  else if (state === "boss_fight") {
+    decisionTick++;
+    if (decisionTick % 115 === 0) querySkynet("boss");
+
+    movePlatformer(40, 860, 4.6);
+
+    const enraged = exe.hp < 85;
+    exe.attackTimer++;
+
+    if (skynetAction === "teleporte_sombrio" && exe.attackTimer % (enraged ? 75 : 105) === 0) {
+      exe.x = player.x > 450 ? 130 : 760;
+      exe.y = 230;
+      flashAlpha = 0.3;
+      spawnBossSpread();
+    } else if (skynetAction === "investida_fatal") {
+      exe.x += (player.x - exe.x) * (enraged ? 0.065 : 0.045);
+      exe.y += (player.y - 20 - exe.y) * 0.05;
+      if (exe.attackTimer % 65 === 0) spawnBossSpread();
+    } else {
+      exe.x = 640 + Math.cos(frame * 0.045) * 140;
+      exe.y = 230 + Math.sin(frame * 0.08) * 55;
+      if (exe.attackTimer % (enraged ? 45 : 65) === 0) spawnBossSpread();
+    }
+
+    for (let i = playerShots.length - 1; i >= 0; i--) {
+      const s = playerShots[i];
+      s.x += s.vx;
+      if (Math.hypot(s.x - exe.x, s.y - exe.y) < 36) {
+        exe.hp = Math.max(15, exe.hp - 14);
+        shake = 8;
+        playTone(260, "square", 0.1, 0.08, 120);
+        playerShots.splice(i, 1);
+        if (exe.hp <= 40) {
+          skynetMsg.textContent = "SKYNET OVERDRIVE: Dano irrelevante. Executando exterminio!";
+        }
+      } else if (s.x < -20 || s.x > 920) {
+        playerShots.splice(i, 1);
+      }
+    }
+
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const p = projectiles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      if (player.invuln <= 0 && Math.hypot(p.x - player.x, p.y - player.y) < 26) {
+        player.hp -= enraged ? 34 : 25;
+        player.invuln = 35;
+        shake = 14;
+        flashAlpha = 0.45;
+        playTone(110, "sawtooth", 0.25, 0.12, 40);
+        projectiles.splice(i, 1);
+      } else if (p.x < -40 || p.x > 940 || p.y > 500) {
+        projectiles.splice(i, 1);
+      }
+    }
+
+    if (player.invuln <= 0 && Math.hypot(exe.x - player.x, exe.y - player.y) < 36) {
+      player.hp -= enraged ? 35 : 22;
+      player.invuln = 40;
+      shake = 15;
+      flashAlpha = 0.5;
+      playTone(95, "sawtooth", 0.3, 0.12, 35);
+    }
+
+    if (player.hp <= 0) {
+      player.hp = 0;
+      state = "boss_defeat";
+      frame = 0;
+      flashAlpha = 1.0;
+      shake = 22;
+      playTone(65, "sawtooth", 0.8, 0.15, 25);
+      skynetMsg.textContent = "Vitoria absoluta de Skynet.exe confirmada.";
+    }
+  }
+
+  else if (state === "boss_defeat") {
+    if (frame > 130) {
+      state = "epilogue";
+      dialogueStep = 0;
+      actHud.textContent = "EPILOGO // ARQUIVO FINAL";
+    }
+  }
+}
+
+function spawnBossSpread() {
+  playTone(190, "sawtooth", 0.16, 0.07, 70);
+  const baseAngle = Math.atan2(player.y - exe.y, player.x - exe.x);
+  const offsets = exe.hp < 85 ? [-0.25, 0, 0.25] : [-0.12, 0.12];
+  for (const off of offsets) {
+    projectiles.push({
+      x: exe.x,
+      y: exe.y,
+      vx: Math.cos(baseAngle + off) * 6.8,
+      vy: Math.sin(baseAngle + off) * 6.8
+    });
+  }
+}
+
+// ==================== RENDERIZACAO DETALHADA ====================
+function drawEnvironment(camX, corruption) {
+  const skyTop = corruption < 0.4 ? "#0044cc" : (corruption < 0.75 ? "#2b0818" : "#0d0003");
+  const skyMid = corruption < 0.4 ? "#1e78ff" : (corruption < 0.75 ? "#5c0a1e" : "#240007");
+  const skyLow = corruption < 0.4 ? "#66b2ff" : (corruption < 0.75 ? "#8f1126" : "#45000d");
+
+  ctx.fillStyle = skyTop;
+  ctx.fillRect(0, 0, 900, 130);
+  ctx.fillStyle = skyMid;
+  ctx.fillRect(0, 130, 900, 120);
+  ctx.fillStyle = skyLow;
+  ctx.fillRect(0, 250, 900, 130);
+
+  for (let i = -1; i < 6; i++) {
+    const mx = ((i * 260 - camX * 0.15) % 1300 + 1300) % 1300 - 200;
+    ctx.fillStyle = corruption < 0.5 ? "#1b5e20" : "#1f050a";
+    ctx.beginPath();
+    ctx.moveTo(mx, 370);
+    ctx.lineTo(mx + 120, 170);
+    ctx.lineTo(mx + 240, 370);
+    ctx.fill();
+
+    ctx.fillStyle = corruption < 0.5 ? "#2e7d32" : "#380812";
+    ctx.beginPath();
+    ctx.moveTo(mx + 120, 170);
+    ctx.lineTo(mx + 170, 370);
+    ctx.lineTo(mx + 240, 370);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < 4; i++) {
+    const wx = ((i * 380 - camX * 0.3) % 1500 + 1500) % 1500 - 100;
+    ctx.fillStyle = corruption < 0.5 ? "#4fc3f7" : "#8a0015";
+    ctx.fillRect(wx, 240, 44, 140);
+    ctx.fillStyle = corruption < 0.5 ? "#e1f5fe" : "#ff1e38";
+    const waveY = (frame * 4) % 24;
+    for (let y = 240 + waveY; y < 375; y += 24) {
+      ctx.fillRect(wx + 6, y, 32, 5);
+    }
+  }
+
+  for (let i = 0; i < 9; i++) {
+    const px = ((i * 230 - camX * 0.65) % 1840 + 1840) % 1840 - 100;
+    ctx.fillStyle = corruption < 0.5 ? "#6d3b14" : "#1c0909";
+    ctx.fillRect(px, 245, 16, 130);
+    ctx.fillStyle = corruption < 0.5 ? "#a05a2c" : "#330d0d";
+    for (let ty = 250; ty < 370; ty += 18) {
+      ctx.fillRect(px + 2, ty, 12, 8);
+    }
+    ctx.fillStyle = corruption < 0.5 ? "#00c853" : (corruption < 0.8 ? "#590010" : "#1a0004");
+    ctx.beginPath();
+    ctx.ellipse(px - 18, 245, 28, 10, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(px + 34, 245, 28, 10, 0.3, 0, Math.PI * 2);
+    ctx.ellipse(px + 8, 232, 26, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tile = 32;
+  const startCol = Math.floor(camX / tile);
+  for (let col = startCol; col < startCol + 31; col++) {
+    const sx = col * tile - camX;
+    ctx.fillStyle = corruption < 0.5 ? "#00e640" : (corruption < 0.8 ? "#7a0014" : "#380008");
+    ctx.fillRect(sx, 368, tile, 14);
+    ctx.fillStyle = corruption < 0.5 ? "#00a82d" : "#240005";
+    ctx.fillRect(sx + (col % 2) * 16, 382, 16, 6);
+
+    for (let row = 0; row < 3; row++) {
+      const dark = (col + row) % 2 === 0;
+      if (corruption < 0.5) {
+        ctx.fillStyle = dark ? "#8c3b00" : "#d46a00";
+      } else if (corruption < 0.8) {
+        ctx.fillStyle = dark ? "#2e0808" : "#520e0e";
+      } else {
+        ctx.fillStyle = dark ? "#120204" : "#260409";
+      }
+      ctx.fillRect(sx, 388 + row * tile, tile, tile);
+    }
+  }
+}
+
+function drawTailsSprite(x, y, facing, running) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(facing, 1);
+
+  const tailSwing = running ? Math.sin(frame * 0.45) * 6 : Math.sin(frame * 0.1) * 2;
+  ctx.fillStyle = "#ff9100";
+  ctx.beginPath();
+  ctx.ellipse(-20, 12 + tailSwing, 16, 7, -0.25, 0, Math.PI * 2);
+  ctx.ellipse(-18, 18 - tailSwing, 15, 6, 0.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(-32, 12 + tailSwing, 6, 0, Math.PI * 2);
+  ctx.arc(-30, 18 - tailSwing, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  const legOffset = running ? Math.sin(frame * 0.5) * 7 : 0;
+  ctx.fillStyle = "#ff1744";
+  ctx.fillRect(-10 + legOffset, 22, 11, 7);
+  ctx.fillRect(2 - legOffset, 22, 11, 7);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(-4 + legOffset, 22, 5, 7);
+  ctx.fillRect(8 - legOffset, 22, 5, 7);
+
+  ctx.fillStyle = "#ff9100";
+  ctx.beginPath();
+  ctx.arc(0, 10, 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(4, 11, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#ff9100";
+  ctx.beginPath();
+  ctx.arc(0, -9, 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-8, -18); ctx.lineTo(-4, -32); ctx.lineTo(2, -19);
+  ctx.moveTo(2, -19); ctx.lineTo(8, -32); ctx.lineTo(12, -17);
+  ctx.fill();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.ellipse(5, -5, 10, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(2, -15, 5, 8);
+  ctx.fillRect(8, -15, 5, 8);
+  ctx.fillStyle = "#00b0ff";
+  ctx.fillRect(4, -13, 3, 6);
+  ctx.fillRect(10, -13, 3, 6);
+
+  ctx.restore();
+}
+
+function drawKnucklesSprite(x, y, facing, running) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(facing, 1);
+
+  ctx.fillStyle = "#d50000";
+  ctx.fillRect(-16, -14, 12, 22);
+  ctx.fillRect(-12, -16, 10, 24);
+
+  ctx.beginPath();
+  ctx.arc(0, 9, 15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(5, 8, 7, -0.5, 1.4);
+  ctx.stroke();
+
+  ctx.fillStyle = "#d50000";
+  ctx.beginPath();
+  ctx.arc(0, -10, 14, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(12, 10, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  const step = running ? Math.sin(frame * 0.45) * 6 : 0;
+  ctx.fillStyle = "#ff1744";
+  ctx.fillRect(-8 + step, 22, 12, 7);
+  ctx.fillStyle = "#ffea00";
+  ctx.fillRect(-4 + step, 22, 4, 7);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(3, -15, 6, 7);
+  ctx.fillStyle = "#6200ea";
+  ctx.fillRect(6, -13, 3, 5);
+
+  ctx.restore();
+}
+
+function drawEggmanSprite(x, y, facing, running) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(facing, 1);
+
+  const step = running ? Math.sin(frame * 0.4) * 6 : 0;
+  ctx.fillStyle = "#111";
+  ctx.fillRect(-6 + step, 14, 5, 16);
+  ctx.fillRect(4 - step, 14, 5, 16);
+
+  ctx.fillStyle = "#e53935";
+  ctx.beginPath();
+  ctx.ellipse(0, 2, 18, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#fdd835";
+  ctx.fillRect(-10, -4, 20, 3);
+  ctx.fillRect(-10, 3, 20, 3);
+
+  ctx.fillStyle = "#ffcc80";
+  ctx.beginPath();
+  ctx.arc(2, -18, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#00e5ff";
+  ctx.fillRect(2, -22, 10, 5);
+
+  ctx.fillStyle = "#5d4037";
+  ctx.beginPath();
+  ctx.moveTo(4, -14);
+  ctx.lineTo(24, -18);
+  ctx.lineTo(20, -10);
+  ctx.lineTo(4, -11);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawSonicExeSprite(x, y, disguised) {
+  ctx.save();
+  ctx.translate(x, y);
+
+  if (!disguised) {
+    ctx.fillStyle = "rgba(255, 0, 30, 0.25)";
+    ctx.beginPath();
+    ctx.arc(0, 0, 34 + Math.sin(frame * 0.2) * 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = disguised ? "#1565c0" : "#0a1647";
+  ctx.beginPath();
+  ctx.arc(0, -8, 15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-10, -18); ctx.lineTo(-26, -14); ctx.lineTo(-12, -8);
+  ctx.moveTo(-12, -8); ctx.lineTo(-28, -2); ctx.lineTo(-12, 2);
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(0, 10, 13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ffcc80";
+  ctx.beginPath();
+  ctx.arc(2, 10, 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#d50000";
+  ctx.fillRect(-10, 22, 10, 7);
+  ctx.fillRect(2, 22, 10, 7);
+
+  if (disguised) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(-6, -11, 5, 2);
+  } else {
+    ctx.fillStyle = "#000000";
+    ctx.beginPath();
+    ctx.ellipse(-4, -10, 5, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(5, -10, 5, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#ff001e";
+    ctx.beginPath();
+    ctx.arc(-4, -10, 2.2, 0, Math.PI * 2);
+    ctx.arc(5, -10, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillRect(-5, -3, 2, 7);
+    ctx.fillRect(4, -3, 2, 7);
+
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -1, 8, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function draw() {
+  ctx.save();
+  if (shake > 0.5) {
+    ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+  }
+
+  ctx.clearRect(0, 0, 900, 480);
+
+  if (state === "title") {
+    drawEnvironment(frame * 2, 0.15);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.72)";
+    ctx.fillRect(0, 0, 900, 480);
+
+    drawSonicExeSprite(450, 145, false);
+
+    ctx.fillStyle = "#ff1e38";
+    ctx.font = "bold 52px Courier New";
+    ctx.textAlign = "center";
+    ctx.fillText("SONIC.EXE", 450, 240);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "18px Courier New";
+    ctx.fillText("CONTROLADO PELA IA SKYNET // EDICAO COMPLETA", 450, 275);
+
+    ctx.fillStyle = "#00e640";
+    ctx.font = "bold 20px Courier New";
+    ctx.fillText("PRESSIONE ENTER OU TOQUE PARA JOGAR", 450, 355);
+    ctx.restore();
+    return;
+  }
+
+  if (state === "tails_walk" || state === "tails_meet") {
+    const camX = Math.max(0, player.x - 260);
+    const corruption = Math.min(1, Math.max(0, (player.x - 450) / 1150));
+    drawEnvironment(camX, corruption);
+
+    for (const r of rings) {
+      if (!r.taken) {
+        ctx.strokeStyle = "#ffd600";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(r.x - camX, r.y, 9, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    for (const a of bgAnimals) {
+      ctx.fillStyle = "#4a000b";
+      ctx.beginPath();
+      ctx.ellipse(a.x - camX, a.y + 8, 12, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const isMoving = keys["ArrowRight"] || keys["KeyD"] || keys["ArrowLeft"] || keys["KeyA"];
+    drawTailsSprite(player.x - camX, player.y, player.facing, isMoving);
+    drawSonicExeSprite(exe.x - camX, exe.y, state === "tails_walk");
+
+    if (state === "tails_meet") {
+      drawDialogueBox(scripts.tails_meet[dialogueStep]);
+    }
+  }
+
+  else if (state === "tails_chase") {
+    const camX = player.x - 320;
+    drawEnvironment(camX, 1.0);
+    drawTailsSprite(player.x - camX, player.y, 1, true);
+    drawSonicExeSprite(exe.x - camX, exe.y, false);
+  }
+
+  else if (state === "knuckles_intro" || state === "knuckles_stage") {
+    drawEnvironment(frame * 2.5, 1.0);
+    const isMoving = keys["ArrowRight"] || keys["KeyD"] || keys["ArrowLeft"] || keys["KeyA"];
+    drawKnucklesSprite(player.x, player.y, player.facing, isMoving);
+    if (state === "knuckles_stage") {
+      drawSonicExeSprite(exe.x, exe.y, false);
+    } else {
+      drawDialogueBox(scripts.knuckles_intro[dialogueStep]);
+    }
+  }
+
+  else if (state === "eggman_intro" || state === "eggman_stage") {
+    drawEnvironment(frame * 2.5, 1.0);
+    const isMoving = keys["ArrowRight"] || keys["KeyD"] || keys["ArrowLeft"] || keys["KeyA"];
+    drawEggmanSprite(player.x, player.y, player.facing, isMoving);
+    if (state === "eggman_stage") {
+      drawSonicExeSprite(exe.x, exe.y, false);
+    } else {
+      drawDialogueBox(scripts.eggman_intro[dialogueStep]);
+    }
+  }
+
+  else if (state === "revelation") {
+    ctx.fillStyle = "#040001";
+    ctx.fillRect(0, 0, 900, 480);
+    drawSonicExeSprite(450, 175, false);
+    drawDialogueBox(scripts.revelation[dialogueStep]);
+  }
+
+  else if (state === "boss_fight" || state === "boss_defeat") {
+    drawEnvironment(frame * 4, 1.0);
+    const isMoving = keys["ArrowRight"] || keys["KeyD"] || keys["ArrowLeft"] || keys["KeyA"];
+    if (player.invuln % 4 < 2) {
+      drawTailsSprite(player.x, player.y, player.facing, isMoving);
+    }
+    drawSonicExeSprite(exe.x, exe.y, false);
+
+    ctx.fillStyle = "#00e5ff";
+    for (const s of playerShots) {
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "#ff002b";
+    for (const p of projectiles) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "#1a1a1a";
+    ctx.fillRect(20, 48, 220, 16);
+    ctx.fillStyle = "#ff9100";
+    ctx.fillRect(20, 48, (player.hp / player.maxHp) * 220, 16);
+    ctx.strokeStyle = "#fff";
+    ctx.strokeRect(20, 48, 220, 16);
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 11px Courier New";
+    ctx.textAlign = "left";
+    ctx.fillText("RESISTENCIA", 26, 60);
+
+    ctx.fillStyle = "#1a1a1a";
+    ctx.fillRect(20, 72, 220, 16);
+    ctx.fillStyle = "#d50000";
+    ctx.fillRect(20, 72, (exe.hp / exe.maxHp) * 220, 16);
+    ctx.strokeStyle = "#ff5252";
+    ctx.strokeRect(20, 72, 220, 16);
+    ctx.fillStyle = "#fff";
+    ctx.fillText("SKYNET.EXE", 26, 84);
+
+    if (state === "boss_defeat") {
+      ctx.fillStyle = "rgba(160, 0, 15, 0.85)";
+      ctx.fillRect(0, 0, 900, 480);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 34px Courier New";
+      ctx.textAlign = "center";
+      ctx.fillText("NENHUM HEROI ESCAPA DA SKYNET.", 450, 240);
+    }
+  }
+
+  else if (state === "epilogue") {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, 900, 480);
+    ctx.fillStyle = "#ffd6dc";
+    ctx.font = "bold 20px Courier New";
+    ctx.textAlign = "center";
+    ctx.fillText(scripts.epilogue[dialogueStep], 450, 225);
+
+    ctx.fillStyle = "#ff2a44";
+    ctx.font = "14px Courier New";
+    ctx.fillText("[PRESSIONE ENTER OU TOQUE]", 450, 320);
+  }
+
+  if (flashAlpha > 0) {
+    ctx.fillStyle = `rgba(255, 0, 25, ${flashAlpha})`;
+    ctx.fillRect(0, 0, 900, 480);
+  }
+
+  ctx.restore();
+}
+
+function drawDialogueBox(text) {
+  ctx.fillStyle = "rgba(5, 0, 2, 0.9)";
+  ctx.fillRect(40, 375, 820, 82);
+  ctx.strokeStyle = "#ff1e38";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(40, 375, 820, 82);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 16px Courier New";
+  ctx.textAlign = "center";
+  ctx.fillText(text, 450, 415);
+
+  ctx.fillStyle = "#ff5252";
+  ctx.font = "12px Courier New";
+  ctx.fillText("[ENTER / TOQUE PARA CONTINUAR]", 450, 443);
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
